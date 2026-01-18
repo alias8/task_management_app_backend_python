@@ -37,7 +37,6 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'tasks.middleware.RateLimitMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -90,6 +89,14 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '20/minute',
+        'user': '100/minute',
+    },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
     'EXCEPTION_HANDLER': 'tasks.exceptions.custom_exception_handler',
@@ -114,10 +121,6 @@ SIMPLE_JWT = {
     'USER_ID_CLAIM': 'userId',
     'TOKEN_OBTAIN_SERIALIZER': 'tasks.serializers.CustomTokenObtainPairSerializer',
 }
-
-# Rate limiting settings
-RATE_LIMIT_AUTHENTICATED = 100  # requests per minute
-RATE_LIMIT_UNAUTHENTICATED = 20  # requests per minute
 
 # Data reset settings (for demo purposes)
 DATA_RESET_ENABLED = os.environ.get('DATA_RESET_ENABLED', 'false').lower() == 'true'
