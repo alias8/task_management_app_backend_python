@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     # Third party
     'rest_framework',
+    'rest_framework_simplejwt',
     'corsheaders',
     # Local apps
     'tasks',
@@ -102,9 +103,17 @@ CORS_ALLOWED_ORIGINS = [
 ]
 CORS_ALLOW_CREDENTIALS = True
 
-# JWT settings
-JWT_SECRET = os.environ.get('JWT_SECRET', 'your-256-bit-secret-key-here-make-it-long-enough-for-security')
-JWT_EXPIRATION_HOURS = int(os.environ.get('JWT_EXPIRATION_HOURS', 24))
+# Simple JWT settings
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=int(os.environ.get('JWT_EXPIRATION_HOURS', 24))),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'SIGNING_KEY': os.environ.get('JWT_SECRET', SECRET_KEY),
+    'ALGORITHM': 'HS256',
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    'USER_ID_FIELD': 'user_id',
+    'USER_ID_CLAIM': 'userId',
+    'TOKEN_OBTAIN_SERIALIZER': 'tasks.serializers.CustomTokenObtainPairSerializer',
+}
 
 # Rate limiting settings
 RATE_LIMIT_AUTHENTICATED = 100  # requests per minute

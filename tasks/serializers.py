@@ -4,8 +4,22 @@ import re
 from typing import Any
 
 from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.tokens import Token
 
 from .models import Organization, User, Task, Comment, PageView, TaskStatus
+
+
+class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """Custom token serializer that adds orgId and isAdmin claims."""
+
+    @classmethod
+    def get_token(cls, user: User) -> Token:
+        token = super().get_token(user)
+        token['sub'] = user.email
+        token['orgId'] = str(user.org_id)
+        token['isAdmin'] = user.is_admin
+        return token
 
 
 class OrganizationSerializer(serializers.ModelSerializer[Organization]):
