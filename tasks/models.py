@@ -4,7 +4,7 @@ import uuid
 from typing import Any
 
 from django.db import models
-from django.contrib.auth.hashers import make_password, check_password
+from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
 
 
 class Organization(models.Model):
@@ -24,13 +24,29 @@ class UserRole(models.TextChoices):
     MEMBER = 'MEMBER', 'Member'
 
 
-class User(models.Model):
+class UserManager(BaseUserManager['User']):
+    def create_user(self, email: str, org: Organization, name: str, password: str | None = None, **extra_fields: Any) -> 'User':
+        if not email:
+            raise ValueError('Users must have an email address')
+        user = self.model(email=self.normalize_email(email), org=org, name=name, **extra_fields)
+        user.set_password(password)
+        user.save(using=self._db)
+        return user
+
+
+class User(AbstractBaseUser):
     user_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='users')
     name = models.CharField(max_length=255)
     email = models.EmailField(max_length=255)
-    password = models.CharField(max_length=255)
+    # Synthetic unique field for Django auth: "org_id:email" (auto-populated on save)
+    username = models.CharField(max_length=300, unique=True, editable=False, blank=True, default='')
     role = models.CharField(max_length=20, choices=UserRole.choices, default=UserRole.MEMBER)
+
+    objects = UserManager()
+
+    USERNAME_FIELD = 'username'
+    REQUIRED_FIELDS = ['name', 'org', 'email']
 
     class Meta:
         db_table = 'users'
@@ -40,14 +56,13 @@ class User(models.Model):
         ]
         unique_together = [['org', 'email']]
 
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        # Auto-generate username from org_id and email
+        self.username = f"{self.org_id}:{self.email}"
+        super().save(*args, **kwargs)
+
     def __str__(self) -> str:
         return f"{self.name} ({self.email})"
-
-    def set_password(self, raw_password: str) -> None:
-        self.password = make_password(raw_password)
-
-    def check_password(self, raw_password: str) -> bool:
-        return check_password(raw_password, self.password)
 
     @property
     def is_admin(self) -> bool:
