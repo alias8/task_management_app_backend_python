@@ -127,3 +127,22 @@ SIMPLE_JWT = {
 
 # Data reset settings (for demo purposes)
 DATA_RESET_ENABLED = os.environ.get('DATA_RESET_ENABLED', 'false').lower() == 'true'
+
+# Redis Cache configuration
+CACHES = {
+    'default': {
+        'BACKEND': 'django_redis.cache.RedisCache',
+        'LOCATION': os.environ.get('REDIS_URL', 'redis://127.0.0.1:6379/1'),
+        'OPTIONS': {
+            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+        }
+    }
+}
+
+# Cache TTL settings (in seconds)
+CACHE_TTL = {
+    'analytics': 60 * 10,          # 10 minutes - expensive aggregations
+    'analytics_by_page': 60 * 10,  # 10 minutes
+    'task_list': 60 * 2,           # 2 minutes - changes more frequently
+    'user_list': 60 * 5,           # 5 minutes - stable data
+}

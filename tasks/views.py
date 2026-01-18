@@ -4,9 +4,22 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.utils import timezone
 from django.db.models import Count
 from rest_framework import status, viewsets
+
+from .cache import (
+    cache_get,
+    cache_set,
+    get_analytics_cache_key,
+    get_analytics_by_page_cache_key,
+    get_task_list_cache_key,
+    get_user_list_cache_key,
+    invalidate_analytics_cache,
+    invalidate_task_cache,
+    invalidate_user_cache,
+)
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import AllowAny, IsAuthenticated, BasePermission
 from rest_framework.request import Request
@@ -74,9 +87,19 @@ class UserViewSet(viewsets.ViewSet):
         """Get all users in the organization."""
         payload = get_jwt_payload(request)
         org_id = UUID(payload.get('orgId', ''))
+
+        # Check cache
+        cache_key = get_user_list_cache_key(org_id)
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         users = User.objects.filter(org_id=org_id)
         serializer = UserSerializer(users, many=True)
-        return Response(serializer.data)
+        response_data = serializer.data
+
+        cache_set(cache_key, response_data, settings.CACHE_TTL['user_list'])
+        return Response(response_data)
 
     def retrieve(self, request: Request, pk: str | None = None) -> Response:
         """Get user by ID (must belong to same org)."""
@@ -129,6 +152,9 @@ class UserViewSet(viewsets.ViewSet):
         )
         user.set_password(data['password'])
         user.save()
+
+        # Invalidate user list cache for this org
+        invalidate_user_cache(org_id)
 
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
@@ -185,7 +211,12 @@ class UserViewSet(viewsets.ViewSet):
             return Response({'error': 'User ID required'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             user = User.objects.get(user_id=pk)
+            org_id = user.org_id
             user.delete()
+
+            # Invalidate user list cache for this org
+            invalidate_user_cache(org_id)
+
             return Response(status=status.HTTP_204_NO_CONTENT)
         except User.DoesNotExist:
             return Response(
@@ -202,11 +233,18 @@ class TaskViewSet(viewsets.ViewSet):
         """Get all tasks for the organization (paginated)."""
         payload = get_jwt_payload(request)
         org_id = UUID(payload.get('orgId', ''))
-        tasks = Task.objects.filter(org_id=org_id).order_by('-created_at')
 
         # Simple pagination
         page = int(request.query_params.get('page', 1))
         page_size = int(request.query_params.get('size', 20))
+
+        # Check cache
+        cache_key = get_task_list_cache_key(org_id, page, page_size)
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
+        tasks = Task.objects.filter(org_id=org_id).order_by('-created_at')
         start = (page - 1) * page_size
         end = start + page_size
 
@@ -214,13 +252,16 @@ class TaskViewSet(viewsets.ViewSet):
         total = tasks.count()
 
         serializer = TaskSerializer(paginated_tasks, many=True)
-        return Response({
+        response_data = {
             'content': serializer.data,
             'totalElements': total,
             'totalPages': (total + page_size - 1) // page_size,
             'number': page - 1,
             'size': page_size,
-        })
+        }
+
+        cache_set(cache_key, response_data, settings.CACHE_TTL['task_list'])
+        return Response(response_data)
 
     def retrieve(self, request: Request, pk: str | None = None) -> Response:
         """Get task by ID."""
@@ -256,6 +297,9 @@ class TaskViewSet(viewsets.ViewSet):
             task_description=data.get('taskDescription', ''),
             status=TaskStatus.OPEN,
         )
+
+        # Invalidate task list cache for this org
+        invalidate_task_cache(org_id)
 
         return Response(TaskSerializer(task).data, status=status.HTTP_201_CREATED)
 
@@ -296,6 +340,10 @@ class TaskViewSet(viewsets.ViewSet):
             task.status = data['status']
 
         task.save()
+
+        # Invalidate task list cache for this org
+        invalidate_task_cache(org_id)
+
         return Response(TaskSerializer(task).data)
 
     def destroy(self, request: Request, pk: str | None = None) -> Response:
@@ -308,6 +356,10 @@ class TaskViewSet(viewsets.ViewSet):
             task = Task.objects.get(task_id=pk, org_id=org_id)
             # Comments will be deleted via CASCADE
             task.delete()
+
+            # Invalidate task list cache for this org
+            invalidate_task_cache(org_id)
+
             return Response(status=status.HTTP_204_NO_CONTENT)
         except Task.DoesNotExist:
             return Response(
@@ -448,11 +500,19 @@ class PageViewViewSet(viewsets.ViewSet):
             user_agent=request.META.get('HTTP_USER_AGENT', ''),
         )
 
+        # Invalidate analytics caches
+        invalidate_analytics_cache()
+
         return Response(PageViewSerializer(page_view).data, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['get'])
     def analytics(self, request: Request) -> Response:
         """Get global analytics."""
+        cache_key = get_analytics_cache_key()
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         now = timezone.now()
         last_24h = now - timedelta(hours=24)
         last_7d = now - timedelta(days=7)
@@ -462,21 +522,31 @@ class PageViewViewSet(viewsets.ViewSet):
         views_last_24h = PageView.objects.filter(viewed_at__gte=last_24h).count()
         views_last_7d = PageView.objects.filter(viewed_at__gte=last_7d).count()
 
-        return Response({
+        response_data = {
             'totalViews': total_views,
             'uniqueVisitors': unique_visitors,
             'viewsLast24Hours': views_last_24h,
             'viewsLast7Days': views_last_7d,
-        })
+        }
+
+        cache_set(cache_key, response_data, settings.CACHE_TTL['analytics'])
+        return Response(response_data)
 
     @action(detail=False, methods=['get'], url_path='by-page')
     def by_page(self, request: Request) -> Response:
         """Get views grouped by page name."""
+        cache_key = get_analytics_by_page_cache_key()
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         page_counts = PageView.objects.values('page_name').annotate(
             count=Count('view_id')
         ).order_by('-count')
 
         result = {item['page_name']: item['count'] for item in page_counts}
+
+        cache_set(cache_key, result, settings.CACHE_TTL['analytics_by_page'])
         return Response(result)
 
     @action(detail=False, methods=['get'], url_path='my-views')
