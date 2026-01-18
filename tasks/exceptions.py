@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any
+
 from rest_framework.views import exception_handler
 from rest_framework.response import Response
 from rest_framework import status
@@ -13,7 +17,7 @@ class RateLimitExceededException(Exception):
     pass
 
 
-def custom_exception_handler(exc, context):
+def custom_exception_handler(exc: Exception, context: dict[str, Any]) -> Response | None:
     """Custom exception handler for DRF."""
     response = exception_handler(exc, context)
 

@@ -1,0 +1,30 @@
+[project]
+name = "task-management-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.mypy]
+python_version = "3.14"
+plugins = [
+    "mypy_django_plugin.main",
+    "mypy_drf_plugin.main",
+]
+
+# Strict mode settings
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+strict_equality = true
+
+# Django settings
+mypy_path = "."
+exclude = [
+    "migrations/",
+    ".venv/",
+]
+
+[tool.django-stubs]
+django_settings_module = "config.settings"

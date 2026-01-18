@@ -1,9 +1,14 @@
+from __future__ import annotations
+
 import re
+from typing import Any
+
 from rest_framework import serializers
-from .models import Organization, User, Task, Comment, PageView, UserRole, TaskStatus
+
+from .models import Organization, User, Task, Comment, PageView, TaskStatus
 
 
-class OrganizationSerializer(serializers.ModelSerializer):
+class OrganizationSerializer(serializers.ModelSerializer[Organization]):
     orgId = serializers.UUIDField(source='org_id', read_only=True)
     createdAt = serializers.DateTimeField(source='created_at', read_only=True)
 
@@ -13,7 +18,7 @@ class OrganizationSerializer(serializers.ModelSerializer):
         read_only_fields = ['orgId', 'createdAt']
 
 
-class UserSerializer(serializers.ModelSerializer):
+class UserSerializer(serializers.ModelSerializer[User]):
     userId = serializers.UUIDField(source='user_id', read_only=True)
     orgId = serializers.UUIDField(source='org_id', read_only=True)
 
@@ -23,32 +28,32 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ['userId', 'orgId', 'name', 'email']
 
 
-class CreateUserSerializer(serializers.Serializer):
+class CreateUserSerializer(serializers.Serializer[dict[str, Any]]):
     orgId = serializers.UUIDField()
     name = serializers.CharField(max_length=255)
     email = serializers.EmailField()
     password = serializers.CharField(min_length=6, write_only=True)
 
-    def validate_email(self, value):
+    def validate_email(self, value: str) -> str:
         email_regex = r'^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
         if not re.match(email_regex, value):
             raise serializers.ValidationError('Invalid email format')
         return value
 
 
-class LoginSerializer(serializers.Serializer):
+class LoginSerializer(serializers.Serializer[dict[str, Any]]):
     orgId = serializers.UUIDField()
     email = serializers.EmailField()
     password = serializers.CharField(min_length=6, write_only=True)
 
 
-class LoginTokenSerializer(serializers.Serializer):
+class LoginTokenSerializer(serializers.Serializer[dict[str, Any]]):
     token = serializers.CharField()
     expiry = serializers.IntegerField()
     type = serializers.CharField(default='Bearer')
 
 
-class TaskSerializer(serializers.ModelSerializer):
+class TaskSerializer(serializers.ModelSerializer[Task]):
     taskId = serializers.UUIDField(source='task_id', read_only=True)
     orgId = serializers.UUIDField(source='org_id', read_only=True)
     userIdOfCreator = serializers.UUIDField(source='user_id_of_creator_id', read_only=True)
@@ -62,18 +67,18 @@ class TaskSerializer(serializers.ModelSerializer):
         read_only_fields = ['taskId', 'orgId', 'userIdOfCreator', 'createdAt', 'updatedAt']
 
 
-class CreateTaskSerializer(serializers.Serializer):
+class CreateTaskSerializer(serializers.Serializer[dict[str, Any]]):
     title = serializers.CharField(max_length=255)
     taskDescription = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 
-class UpdateTaskSerializer(serializers.Serializer):
+class UpdateTaskSerializer(serializers.Serializer[dict[str, Any]]):
     title = serializers.CharField(max_length=255, required=False)
     taskDescription = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     status = serializers.ChoiceField(choices=TaskStatus.choices, required=False)
 
 
-class CommentSerializer(serializers.ModelSerializer):
+class CommentSerializer(serializers.ModelSerializer[Comment]):
     commentId = serializers.UUIDField(source='comment_id', read_only=True)
     parentTaskId = serializers.UUIDField(source='parent_task_id', read_only=True)
     parentOrgId = serializers.UUIDField(source='parent_org_id', read_only=True)
@@ -95,11 +100,11 @@ class CommentResponseSerializer(CommentSerializer):
         fields = CommentSerializer.Meta.fields + ['creatorName']
 
 
-class AddCommentSerializer(serializers.Serializer):
+class AddCommentSerializer(serializers.Serializer[dict[str, Any]]):
     body = serializers.CharField()
 
 
-class PageViewSerializer(serializers.ModelSerializer):
+class PageViewSerializer(serializers.ModelSerializer[PageView]):
     viewId = serializers.IntegerField(source='view_id', read_only=True)
     userId = serializers.UUIDField(source='user_id', read_only=True, allow_null=True)
     pageName = serializers.CharField(source='page_name')
@@ -113,5 +118,5 @@ class PageViewSerializer(serializers.ModelSerializer):
         read_only_fields = ['viewId', 'userId', 'ipAddress', 'userAgent', 'viewedAt']
 
 
-class RecordPageViewSerializer(serializers.Serializer):
+class RecordPageViewSerializer(serializers.Serializer[dict[str, Any]]):
     pageName = serializers.CharField()

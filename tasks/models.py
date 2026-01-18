@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import uuid
+from typing import Any
+
 from django.db import models
 from django.contrib.auth.hashers import make_password, check_password
-from django.utils import timezone
 
 
 class Organization(models.Model):
@@ -12,7 +15,7 @@ class Organization(models.Model):
     class Meta:
         db_table = 'organizations'
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.name
 
 
@@ -37,17 +40,17 @@ class User(models.Model):
         ]
         unique_together = [['org', 'email']]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.name} ({self.email})"
 
-    def set_password(self, raw_password):
+    def set_password(self, raw_password: str) -> None:
         self.password = make_password(raw_password)
 
-    def check_password(self, raw_password):
+    def check_password(self, raw_password: str) -> bool:
         return check_password(raw_password, self.password)
 
     @property
-    def is_admin(self):
+    def is_admin(self) -> bool:
         return self.role == UserRole.ADMIN
 
 
@@ -76,7 +79,7 @@ class Task(models.Model):
             models.Index(fields=['status']),
         ]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.title
 
 
@@ -99,7 +102,7 @@ class Comment(models.Model):
             models.Index(fields=['user_id_of_creator']),
         ]
 
-    def save(self, *args, **kwargs):
+    def save(self, *args: Any, **kwargs: Any) -> None:
         if self.pk:
             try:
                 Comment.objects.get(pk=self.pk)
@@ -108,7 +111,7 @@ class Comment(models.Model):
                 pass
         super().save(*args, **kwargs)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"Comment by {self.user_id_of_creator.name} on {self.parent_task.title}"
 
 
@@ -129,5 +132,5 @@ class PageView(models.Model):
             models.Index(fields=['viewed_at']),
         ]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"View of {self.page_name} from {self.ip_address}"

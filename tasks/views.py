@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
+
 from django.utils import timezone
 from django.db.models import Count
 from rest_framework import status, viewsets
 from rest_framework.decorators import api_view, permission_classes, action
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated, BasePermission
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -14,12 +19,10 @@ from .serializers import (
     UserSerializer,
     CreateUserSerializer,
     LoginSerializer,
-    LoginTokenSerializer,
     TaskSerializer,
     CreateTaskSerializer,
     UpdateTaskSerializer,
     CommentSerializer,
-    CommentResponseSerializer,
     AddCommentSerializer,
     PageViewSerializer,
     RecordPageViewSerializer,
@@ -27,18 +30,23 @@ from .serializers import (
 from .authentication import generate_token, get_token_expiry
 
 
+def get_jwt_payload(request: Request) -> dict[str, Any]:
+    """Get JWT payload from request, with type safety."""
+    return getattr(request, 'jwt_payload', {})
+
+
 # Health endpoint
 @api_view(['GET'])
 @permission_classes([AllowAny])
-def health_check(request):
+def health_check(request: Request) -> Response:
     return Response('OK', status=status.HTTP_200_OK)
 
 
 # Organization Views
 class OrganizationView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes: list[type[BasePermission]] = [AllowAny]
 
-    def post(self, request):
+    def post(self, request: Request) -> Response:
         serializer = OrganizationSerializer(data=request.data)
         if serializer.is_valid():
             name = serializer.validated_data.get('name')
@@ -57,21 +65,25 @@ class OrganizationView(APIView):
 
 # User Views
 class UserViewSet(viewsets.ViewSet):
-    def get_permissions(self):
+    def get_permissions(self) -> list[BasePermission]:
         if self.action in ['create', 'login']:
             return [AllowAny()]
         return [IsAuthenticated()]
 
-    def list(self, request):
+    def list(self, request: Request) -> Response:
         """Get all users in the organization."""
-        org_id = request.jwt_payload.get('orgId')
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
         users = User.objects.filter(org_id=org_id)
         serializer = UserSerializer(users, many=True)
         return Response(serializer.data)
 
-    def retrieve(self, request, pk=None):
+    def retrieve(self, request: Request, pk: str | None = None) -> Response:
         """Get user by ID (must belong to same org)."""
-        org_id = request.jwt_payload.get('orgId')
+        if pk is None:
+            return Response({'error': 'User ID required'}, status=status.HTTP_400_BAD_REQUEST)
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
         try:
             user = User.objects.get(user_id=pk, org_id=org_id)
             serializer = UserSerializer(user)
@@ -82,7 +94,7 @@ class UserViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-    def create(self, request):
+    def create(self, request: Request) -> Response:
         """Create a new user."""
         serializer = CreateUserSerializer(data=request.data)
         if not serializer.is_valid():
@@ -121,7 +133,7 @@ class UserViewSet(viewsets.ViewSet):
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['post'])
-    def login(self, request):
+    def login(self, request: Request) -> Response:
         """Login user and return JWT token."""
         serializer = LoginSerializer(data=request.data)
         if not serializer.is_valid():
@@ -156,13 +168,21 @@ class UserViewSet(viewsets.ViewSet):
         })
 
     @action(detail=False, methods=['get'])
-    def me(self, request):
+    def me(self, request: Request) -> Response:
         """Get current authenticated user."""
-        serializer = UserSerializer(request.user)
+        user = request.user
+        if not isinstance(user, User):
+            return Response(
+                {'error': 'Not authenticated'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        serializer = UserSerializer(user)
         return Response(serializer.data)
 
-    def destroy(self, request, pk=None):
+    def destroy(self, request: Request, pk: str | None = None) -> Response:
         """Delete a user."""
+        if pk is None:
+            return Response({'error': 'User ID required'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             user = User.objects.get(user_id=pk)
             user.delete()
@@ -176,11 +196,12 @@ class UserViewSet(viewsets.ViewSet):
 
 # Task Views
 class TaskViewSet(viewsets.ViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes: list[type[BasePermission]] = [IsAuthenticated]
 
-    def list(self, request):
+    def list(self, request: Request) -> Response:
         """Get all tasks for the organization (paginated)."""
-        org_id = request.jwt_payload.get('orgId')
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
         tasks = Task.objects.filter(org_id=org_id).order_by('-created_at')
 
         # Simple pagination
@@ -201,9 +222,12 @@ class TaskViewSet(viewsets.ViewSet):
             'size': page_size,
         })
 
-    def retrieve(self, request, pk=None):
+    def retrieve(self, request: Request, pk: str | None = None) -> Response:
         """Get task by ID."""
-        org_id = request.jwt_payload.get('orgId')
+        if pk is None:
+            return Response({'error': 'Task ID required'}, status=status.HTTP_400_BAD_REQUEST)
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
         try:
             task = Task.objects.get(task_id=pk, org_id=org_id)
             serializer = TaskSerializer(task)
@@ -214,15 +238,16 @@ class TaskViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-    def create(self, request):
+    def create(self, request: Request) -> Response:
         """Create a new task."""
         serializer = CreateTaskSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         data = serializer.validated_data
-        org_id = request.jwt_payload.get('orgId')
-        user_id = request.jwt_payload.get('userId')
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
+        user_id = UUID(payload.get('userId', ''))
 
         task = Task.objects.create(
             org_id=org_id,
@@ -234,14 +259,17 @@ class TaskViewSet(viewsets.ViewSet):
 
         return Response(TaskSerializer(task).data, status=status.HTTP_201_CREATED)
 
-    def update(self, request, pk=None):
+    def update(self, request: Request, pk: str | None = None) -> Response:
         """Update a task."""
+        if pk is None:
+            return Response({'error': 'Task ID required'}, status=status.HTTP_400_BAD_REQUEST)
         serializer = UpdateTaskSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        org_id = request.jwt_payload.get('orgId')
-        is_admin = request.jwt_payload.get('isAdmin', False)
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
+        is_admin: bool = payload.get('isAdmin', False)
 
         try:
             task = Task.objects.get(task_id=pk, org_id=org_id)
@@ -270,9 +298,12 @@ class TaskViewSet(viewsets.ViewSet):
         task.save()
         return Response(TaskSerializer(task).data)
 
-    def destroy(self, request, pk=None):
+    def destroy(self, request: Request, pk: str | None = None) -> Response:
         """Delete a task (cascades to comments)."""
-        org_id = request.jwt_payload.get('orgId')
+        if pk is None:
+            return Response({'error': 'Task ID required'}, status=status.HTTP_400_BAD_REQUEST)
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
         try:
             task = Task.objects.get(task_id=pk, org_id=org_id)
             # Comments will be deleted via CASCADE
@@ -287,16 +318,19 @@ class TaskViewSet(viewsets.ViewSet):
 
 # Comment Views
 class CommentViewSet(viewsets.ViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes: list[type[BasePermission]] = [IsAuthenticated]
 
-    def create(self, request, task_id=None):
+    def create(self, request: Request, task_id: str | None = None) -> Response:
         """Add a comment to a task."""
+        if task_id is None:
+            return Response({'error': 'Task ID required'}, status=status.HTTP_400_BAD_REQUEST)
         serializer = AddCommentSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        org_id = request.jwt_payload.get('orgId')
-        user_id = request.jwt_payload.get('userId')
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
+        user_id = UUID(payload.get('userId', ''))
 
         try:
             task = Task.objects.get(task_id=task_id, org_id=org_id)
@@ -316,9 +350,12 @@ class CommentViewSet(viewsets.ViewSet):
 
         return Response(CommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 
-    def list(self, request, task_id=None):
+    def list(self, request: Request, task_id: str | None = None) -> Response:
         """List comments for a task (paginated)."""
-        org_id = request.jwt_payload.get('orgId')
+        if task_id is None:
+            return Response({'error': 'Task ID required'}, status=status.HTTP_400_BAD_REQUEST)
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
 
         try:
             task = Task.objects.get(task_id=task_id, org_id=org_id)
@@ -343,7 +380,7 @@ class CommentViewSet(viewsets.ViewSet):
         total = comments.count()
 
         # Build response with creator name
-        result = []
+        result: list[dict[str, Any]] = []
         for comment in paginated_comments:
             data = CommentSerializer(comment).data
             data['creatorName'] = comment.user_id_of_creator.name
@@ -357,15 +394,18 @@ class CommentViewSet(viewsets.ViewSet):
             'size': page_size,
         })
 
-    def destroy(self, request, task_id=None, pk=None):
+    def destroy(self, request: Request, task_id: str | None = None, pk: str | None = None) -> Response:
         """Delete a comment (only creator can delete)."""
-        org_id = request.jwt_payload.get('orgId')
-        user_id = request.jwt_payload.get('userId')
+        if task_id is None or pk is None:
+            return Response({'error': 'Task ID and Comment ID required'}, status=status.HTTP_400_BAD_REQUEST)
+        payload = get_jwt_payload(request)
+        org_id = UUID(payload.get('orgId', ''))
+        user_id = payload.get('userId', '')
 
         try:
             comment = Comment.objects.get(
                 comment_id=pk,
-                parent_task_id=task_id,
+                parent_task_id=UUID(task_id),
                 parent_org_id=org_id
             )
         except Comment.DoesNotExist:
@@ -387,18 +427,19 @@ class CommentViewSet(viewsets.ViewSet):
 
 # PageView Views
 class PageViewViewSet(viewsets.ViewSet):
-    permission_classes = [AllowAny]
+    permission_classes: list[type[BasePermission]] = [AllowAny]
 
-    def create(self, request):
+    def create(self, request: Request) -> Response:
         """Record a page view."""
         serializer = RecordPageViewSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         # Get user ID if authenticated
-        user_id = None
-        if hasattr(request, 'jwt_payload') and request.jwt_payload:
-            user_id = request.jwt_payload.get('userId')
+        user_id: str | None = None
+        payload = get_jwt_payload(request)
+        if payload:
+            user_id = payload.get('userId')
 
         page_view = PageView.objects.create(
             user_id=user_id,
@@ -410,7 +451,7 @@ class PageViewViewSet(viewsets.ViewSet):
         return Response(PageViewSerializer(page_view).data, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['get'])
-    def analytics(self, request):
+    def analytics(self, request: Request) -> Response:
         """Get global analytics."""
         now = timezone.now()
         last_24h = now - timedelta(hours=24)
@@ -429,7 +470,7 @@ class PageViewViewSet(viewsets.ViewSet):
         })
 
     @action(detail=False, methods=['get'], url_path='by-page')
-    def by_page(self, request):
+    def by_page(self, request: Request) -> Response:
         """Get views grouped by page name."""
         page_counts = PageView.objects.values('page_name').annotate(
             count=Count('view_id')
@@ -439,28 +480,30 @@ class PageViewViewSet(viewsets.ViewSet):
         return Response(result)
 
     @action(detail=False, methods=['get'], url_path='my-views')
-    def my_views(self, request):
+    def my_views(self, request: Request) -> Response:
         """Get views for current IP/user."""
         ip_address = self._get_client_ip(request)
 
         # Check if authenticated
-        if hasattr(request, 'jwt_payload') and request.jwt_payload:
-            user_id = request.jwt_payload.get('userId')
-            views = PageView.objects.filter(user_id=user_id).order_by('-viewed_at')
+        payload = get_jwt_payload(request)
+        user_id_str = payload.get('userId') if payload else None
+        if user_id_str:
+            views = PageView.objects.filter(user_id=user_id_str).order_by('-viewed_at')
         else:
             views = PageView.objects.filter(ip_address=ip_address).order_by('-viewed_at')
 
         serializer = PageViewSerializer(views, many=True)
         return Response(serializer.data)
 
-    def _get_client_ip(self, request):
+    def _get_client_ip(self, request: Request) -> str:
         """Get client IP from request."""
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
         if x_forwarded_for:
-            return x_forwarded_for.split(',')[0].strip()
+            ip = x_forwarded_for.split(',')[0].strip()
+            return str(ip)
 
         x_real_ip = request.META.get('HTTP_X_REAL_IP')
         if x_real_ip:
-            return x_real_ip
+            return str(x_real_ip)
 
-        return request.META.get('REMOTE_ADDR', '127.0.0.1')
+        return str(request.META.get('REMOTE_ADDR', '127.0.0.1'))

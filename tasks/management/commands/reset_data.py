@@ -1,6 +1,11 @@
+from __future__ import annotations
+
 import uuid
-from django.core.management.base import BaseCommand
+from typing import Any
+
+from django.core.management.base import BaseCommand, CommandParser
 from django.db import transaction
+
 from tasks.models import Organization, User, Task, Comment, PageView, UserRole, TaskStatus
 
 
@@ -33,7 +38,7 @@ class Command(BaseCommand):
     COMMENT7_ID = uuid.UUID('77777777-cccc-cccc-cccc-cccccccccccc')
 
     @transaction.atomic
-    def handle(self, *args, **options):
+    def handle(self, *args: Any, **options: Any) -> None:
         self.stdout.write(self.style.WARNING('Starting database reset...'))
 
         # Delete all data
@@ -51,7 +56,7 @@ class Command(BaseCommand):
 
         # Create users (password: password123)
         self.stdout.write('Creating users...')
-        users = []
+        users: list[User] = []
 
         user1 = User(
             user_id=self.USER1_ID,
